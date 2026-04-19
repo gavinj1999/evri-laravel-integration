@@ -1,0 +1,75 @@
+name: Deploy to Production
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v3
+
+    - name: Deploy to server
+      uses: appleboy/ssh-action@v0.1.8
+      with:
+        host: ${{ secrets.HOST }}
+        username: ${{ secrets.USERNAME }}
+        key: ${{ secrets.PRIVATE_KEY }}
+        script: |
+          cd /home/evri/evri-manifest
+
+          # Backup current installation
+          if [ -d "backup" ]; then
+            rm -rf backup
+          fi
+          mkdir backup
+
+          # Backup important files
+          if [ -f ".env" ]; then
+            cp .env backup/
+          fi
+          if [ -d "storage" ]; then
+            cp -r storage backup/
+          fi
+
+          # Pull latest changes
+          git pull origin main || {
+            echo "Git pull failed, cloning repository..."
+            cd ..
+            rm -rf evri-manifest
+            git clone ${{ github.repository_url }} evri-manifest
+            cd evri-manifest
+          }
+
+          # Restore environment file
+          if [ -f "backup/.env" ]; then
+            cp backup/.env .env
+          fi
+
+          # Install/update dependencies
+          if [ -f "composer.json" ]; then
+            composer install --no-dev --optimize-autoloader
+          fi
+
+          # Run database migrations
+          if [ -f "artisan" ]; then
+            php artisan migrate --force
+          fi
+
+          # Clear caches
+          if [ -f "artisan" ]; then
+            php artisan config:clear
+            php artisan cache:clear
+            php artisan view:clear
+            php artisan route:clear
+          fi
+
+          # Set permissions
+          chmod -R 775 storage
+          chmod -R 775 bootstrap/cache
+
+          echo "Deployment completed successfully!"
